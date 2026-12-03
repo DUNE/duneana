@@ -51,6 +51,9 @@
 #include "canvas/Persistency/Common/FindManyP.h"
 #include "messagefacility/MessageLogger/MessageLogger.h"
 #include "fhiclcpp/ParameterSet.h"
+#include "canvas/Persistency/Provenance/ProcessHistory.h"
+#include "fhiclcpp/ParameterSetRegistry.h"
+#include "lardata/DetectorInfoServices/LArPropertiesService.h"
 
 #include "duneopdet/LowEPDSUtils/AdjOpHitsUtils.h"
 #include "dunecore/ProducerUtils/ProducerUtils.h"
@@ -74,10 +77,12 @@ namespace solar
       void analyze(art::Event const &evt) override;
       void reconfigure(fhicl::ParameterSet const &p);
       void beginJob() override;
+      void beginRun(art::Run const &run) override;
       void endJob() override;
     private:
       // --- Some of our own functions.
       void ResetVariables();
+      double GetSimulationQuantumEfficiency(art::Run const &run) const; // PDE used in the simulation, from the input file configuration
 
       // --- Our fcl parameter labels for the modules that made the data products
       std::string fHitLabel, fTrackLabel, fOpWaveformLabel, fOpHitLabel, fOpFlashLabel, fGEANTLabel;
@@ -152,6 +157,7 @@ namespace solar
 
       // --- Likelihood computer for flash matching
       LikelihoodComputer fLikelihoodComputer;
+      bool fLikelihoodComputerSet = false; // True once fLikelihoodComputer has been built (in beginRun)
       std::string fLikelihoodInputDir;
       double fTrendTrheshold;
      
@@ -572,29 +578,49 @@ namespace solar
     hXTruth = tfs->make<TH2F>("hXTruth", "Missmatch in X distance; Distance [cm]; True X position [cm]", 100, -600, 600, 100, -600, 600);
     hYTruth = tfs->make<TH2F>("hYTruth", "Missmatch in Y distance; Distance [cm]; True Y position [cm]", 100, -600, 600, 100, -600, 600);
     hZTruth = tfs->make<TH2F>("hZTruth", "Missmatch in Z distance; Distance [cm]; True Z position [cm]", 100, -600, 600, 100, 0, 2100);
-    
-  if (fFlashMatchBy == "maximumlikelihood" || fFlashMatchBy == "cheat") {
-      double fElectronScintYield = 20000.0; // HARDCODED HARD-CODE
-      double drift_velocity = 0.160396; // HARDCODED HARD-CODE
-      std::string geoName = geom->DetectorName();
-      std::string geom_identifier;
-      if (geoName.find("dune10kt") != std::string::npos) {
-        geom_identifier = "dune10kt";
-      }
-      else if(geoName.find("dunevd10kt") != std::string::npos) {
-        geom_identifier = "dunevd10kt";
-      }
-      else {
-        throw cet::exception("SolarNuAna") << "Geometry " << geoName << " not supported. Only dune10kt and dunevd10kt are supported.\n";
-      }
-      std::cout << "Start setting..." << std::endl;
-      std::cerr << "Start setting..." << std::endl;
-      lowe->SetLikelihoodComputer(fElectronScintYield, geom_identifier, fLikelihoodComputer, fLikelihoodInputDir, fTrendTrheshold, drift_velocity);
-      std::cout << "LikelihoodComputer properly set" << std::endl;
-      std::cerr << "LikelihoodComputer properly set" << std::endl;
-    }
-
   } // BeginJob
+
+  //......................................................
+  double SolarNuAna::GetSimulationQuantumEfficiency(art::Run const &run) const
+  {
+    // Look for the value in the latest process that configured the optical-detector response
+    const std::string key = "services.OpDetResponseInterface.QuantumEfficiency";
+    auto const &history = run.processHistory();
+    for (auto it = history.rbegin(); it != history.rend(); ++it) {
+      fhicl::ParameterSet pset;
+      if (!fhicl::ParameterSetRegistry::get(it->parameterSetID(), pset)) continue;
+      double qe = 0.;
+      if (pset.get_if_present<double>(key, qe)) {
+        mf::LogInfo("SolarNuAna") << "Using " << key << " = " << qe << " from process " << it->processName();
+        return qe;
+      }
+    }
+    throw cet::exception("SolarNuAna") << key << " not found in the configuration history of the input file.\n";
+  }
+
+  //......................................................
+  void SolarNuAna::beginRun(art::Run const &run)
+  {
+    // The likelihood computer needs the PDE stored in the input file, so it is built here (once).
+    if ((fFlashMatchBy != "maximumlikelihood" && fFlashMatchBy != "cheat") || fLikelihoodComputerSet) return;
+
+    std::string geoName = geom->DetectorName();
+    std::string geom_identifier;
+    if (geoName.find("dune10kt") != std::string::npos) {
+      geom_identifier = "dune10kt";
+    }
+    else if(geoName.find("dunevd10kt") != std::string::npos) {
+      geom_identifier = "dunevd10kt";
+    }
+    else {
+      throw cet::exception("SolarNuAna") << "Geometry " << geoName << " not supported. Only dune10kt and dunevd10kt are supported.\n";
+    }
+    const double scintYield = art::ServiceHandle<detinfo::LArPropertiesService const>()->provider()->ElectronScintYield(); // [photons/MeV]
+    const double pde = GetSimulationQuantumEfficiency(run);
+    const double driftVelocity = art::ServiceHandle<detinfo::DetectorPropertiesService const>()->DataForJob().DriftVelocity(); // [cm/us]
+    lowe->SetLikelihoodComputer(scintYield, pde, geom_identifier, fLikelihoodComputer, fLikelihoodInputDir, fTrendTrheshold, driftVelocity);
+    fLikelihoodComputerSet = true;
+  } // BeginRun
 
   //......................................................
   void SolarNuAna::analyze(art::Event const &evt)
