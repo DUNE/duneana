@@ -88,7 +88,7 @@ BEGIN_PROLOG
 
     # ====================================================================================#
     # Directory where maximum-likelihood flashmatch inputs are stored
-    LikelihoodInputDir: "/exp/dune/data/users/fgalizzi/public/LikelihoodInputDir/"
+    LikelihoodInputDir: ""  # Required when FlashMatchBy is "maximumlikelihood" or "cheat": directory with the MLL_Parametrizer_, MLL_Calibrator_ and dunevis_ files
     TrendThreshold: 20.0  # Threhshold at which the MLL algorithm switch to use the trend of the fit parameters
     # ====================================================================================#
     

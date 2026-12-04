@@ -254,7 +254,9 @@ namespace solar
     fSaveAdjOpFlashInfo = p.get<bool>("SaveAdjOpFlashInfo");
     fSaveTrackInfo = p.get<bool>("SaveTrackInfo");
 
-    fLikelihoodInputDir = p.get<std::string>("LikelihoodInputDir");
+    if (fFlashMatchBy == "maximumlikelihood" || fFlashMatchBy == "cheat") {
+      fLikelihoodInputDir = p.get<std::string>("LikelihoodInputDir"); // Required only by the likelihood flash matching
+    }
     fTrendTrheshold = p.get<double>("TrendThreshold");
     // Generate the list of labels to be used in the analysis
     fLabels.push_back(fSignalLabel);
