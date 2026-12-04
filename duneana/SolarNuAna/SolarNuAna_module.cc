@@ -53,7 +53,6 @@
 #include "fhiclcpp/ParameterSet.h"
 #include "canvas/Persistency/Provenance/ProcessHistory.h"
 #include "fhiclcpp/ParameterSetRegistry.h"
-#include "lardata/DetectorInfoServices/LArPropertiesService.h"
 
 #include "duneopdet/LowEPDSUtils/AdjOpHitsUtils.h"
 #include "dunecore/ProducerUtils/ProducerUtils.h"
@@ -82,7 +81,7 @@ namespace solar
     private:
       // --- Some of our own functions.
       void ResetVariables();
-      double GetSimulationQuantumEfficiency(art::Run const &run) const; // PDE used in the simulation, from the input file configuration
+      double GetSimulationParameter(art::Run const &run, std::string const &key) const; // Simulation parameter from the input file configuration
 
       // --- Our fcl parameter labels for the modules that made the data products
       std::string fHitLabel, fTrackLabel, fOpWaveformLabel, fOpHitLabel, fOpFlashLabel, fGEANTLabel;
@@ -581,18 +580,17 @@ namespace solar
   } // BeginJob
 
   //......................................................
-  double SolarNuAna::GetSimulationQuantumEfficiency(art::Run const &run) const
+  double SolarNuAna::GetSimulationParameter(art::Run const &run, std::string const &key) const
   {
-    // Look for the value in the latest process that configured the optical-detector response
-    const std::string key = "services.OpDetResponseInterface.QuantumEfficiency";
+    // Look for the value in the latest process that has it in its configuration
     auto const &history = run.processHistory();
     for (auto it = history.rbegin(); it != history.rend(); ++it) {
       fhicl::ParameterSet pset;
       if (!fhicl::ParameterSetRegistry::get(it->parameterSetID(), pset)) continue;
-      double qe = 0.;
-      if (pset.get_if_present<double>(key, qe)) {
-        mf::LogInfo("SolarNuAna") << "Using " << key << " = " << qe << " from process " << it->processName();
-        return qe;
+      double value = 0.;
+      if (pset.get_if_present<double>(key, value)) {
+        mf::LogInfo("SolarNuAna") << "Using " << key << " = " << value << " from process " << it->processName();
+        return value;
       }
     }
     throw cet::exception("SolarNuAna") << key << " not found in the configuration history of the input file.\n";
@@ -615,8 +613,8 @@ namespace solar
     else {
       throw cet::exception("SolarNuAna") << "Geometry " << geoName << " not supported. Only dune10kt and dunevd10kt are supported.\n";
     }
-    const double scintYield = art::ServiceHandle<detinfo::LArPropertiesService const>()->provider()->ElectronScintYield(); // [photons/MeV]
-    const double pde = GetSimulationQuantumEfficiency(run);
+    const double scintYield = GetSimulationParameter(run, "services.LArPropertiesService.ElectronScintYield"); // [photons/MeV]
+    const double pde = GetSimulationParameter(run, "services.OpDetResponseInterface.QuantumEfficiency");
     const double driftVelocity = art::ServiceHandle<detinfo::DetectorPropertiesService const>()->DataForJob().DriftVelocity(); // [cm/us]
     lowe->SetLikelihoodComputer(scintYield, pde, geom_identifier, fLikelihoodComputer, fLikelihoodInputDir, fTrendTrheshold, driftVelocity);
     fLikelihoodComputerSet = true;
