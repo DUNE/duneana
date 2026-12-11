@@ -357,8 +357,8 @@ namespace solar
     fMCTruthTree->Branch("SignalParticleTime", &SignalParticleTime, "SignalParticleTime/F"); // True signal time [us]
     fMCTruthTree->Branch("OpHitNum", &OpHitNum, "OpHitNum/I");                               // Number of OpHits
     fMCTruthTree->Branch("OpFlashNum", &OpFlashNum, "OpFlashNum/I");                         // Number of OpFlashes
-    fMCTruthTree->Branch("HitNum", &HitNum, "HitNum/I");                                     // Number of hits in each TPC plane
-    fMCTruthTree->Branch("ClusterNum", &ClusterNum, "ClusterNum/I");                         // Number of clusters in each TPC plane
+    fMCTruthTree->Branch("HitNum", &HitNum);                                                 // Number of hits in each TPC plane
+    fMCTruthTree->Branch("ClusterNum", &ClusterNum);                                         // Number of clusters in each TPC plane
     fMCTruthTree->Branch("TrackNum", &TrackNum, "TrackNum/I");                               // Number of PMTracks
 
     if (fSaveSignalDaughters)
