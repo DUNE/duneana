@@ -1124,7 +1124,8 @@ namespace solar
             adjophits->GetOpHitSignal(MatchedHits, MatchedWaveforms, MatchedWaveformTimes, MatchedValidWaveforms, evt);
 
             int NMatchedHits = MatchedHits.size();
-            double FlashStdDev = 0.0, TotalFlashPE = 0, MaxOpHitPE = 0;
+            double FlashStdDev = 0.0, TotalFlashPE = 0, MaxOpHitPE = 0, MainOpHitAmplitude = 0;
+            std::vector<double> FlashPEperOpDet(geom->NOpDets(), 0.);
             std::vector<float> varXY, varYZ, varXZ;
             varXY = varYZ = varXZ = {};
 
@@ -1146,6 +1147,7 @@ namespace solar
 
               auto OpHitXYZ = wireReadout.OpDetGeoFromOpChannel(OpHit.OpChannel()).GetCenter();
               TotalFlashPE += OpHit.PE();
+              FlashPEperOpDet[wireReadout.OpDetFromOpChannel(OpHit.OpChannel())] += OpHit.PE();
 
               varXY.push_back(sqrt(pow(TheFlash.XCenter() - OpHitXYZ.X(), 2) +  pow(TheFlash.YCenter() - OpHitXYZ.Y(), 2)) * OpHit.PE());
               varYZ.push_back(sqrt(pow(TheFlash.YCenter() - OpHitXYZ.Y(), 2) +  pow(TheFlash.ZCenter() - OpHitXYZ.Z(), 2)) * OpHit.PE());
@@ -1154,6 +1156,7 @@ namespace solar
 
               if (OpHit.PE() > MaxOpHitPE) {
                 MaxOpHitPE = OpHit.PE();
+                MainOpHitAmplitude = OpHit.Amplitude();
                 if (MatchedValidWaveforms[j]) {
                   MainWaveform = MatchedWaveforms[j];
                   MainWaveformTime = MatchedWaveformTimes[j];
@@ -1199,6 +1202,7 @@ namespace solar
 
             // Calculate the flash purity, only for the Signal events
             OpFlashID.push_back(i);
+            OpHitAmplitude.push_back(MainOpHitAmplitude);
             OpFlashPlane.push_back(TheFlash.Frame());
             OpFlashPur.push_back(ThisOpFlashPur);
             OpFlashMaxPE.push_back(MaxOpHitPE);
@@ -1207,6 +1211,7 @@ namespace solar
             OpFlashY.push_back(TheFlash.YCenter());
             OpFlashZ.push_back(TheFlash.ZCenter());
             OpFlashPE.push_back(TheFlash.TotalPE());
+            OpFlashPEperOpDet.push_back(FlashPEperOpDet);
             OpFlashNHits.push_back(MatchedHits.size());
             OpFlashFast.push_back(TheFlash.FastToTotal());
             OpFlashWaveform.push_back(MainWaveform);
