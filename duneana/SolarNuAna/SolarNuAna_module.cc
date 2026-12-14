@@ -1612,6 +1612,25 @@ namespace solar
           {
             continue;
           }
+          MOpHitAmplitude = -1e6;
+          MFlashPE = -1e6;
+          MFlashPEperOpDet = {};
+          MFlashFast = -1e6;
+          MFlashNHits = -1;
+          MFlashPlane = -1;
+          MFlashMaxPE = -1e6;
+          MFlashPur = -1e6;
+          MFlashSTD = -1e6;
+          MFlashTime = -1e6;
+          MFlashR = -1e6;
+          MFlashRecoX = -1e6;
+          MFlashRecoY = -1e6;
+          MFlashRecoZ = -1e6;
+          MFlashWaveform = {};
+          MFlashWaveformTime = -1e6;
+          MFlashWaveformValid = false;
+          MFlashCorrect = false;
+          MFlashNegativeLL = -1e6;
           bool TrackMatch = false;
           bool AdjClusterMatch = false;
           std::string sFlashReco = "";
@@ -2080,21 +2099,6 @@ namespace solar
     OpFlashNum = 0;
     MTrackNPoints = 0;
     MTrackChi2 = 0;
-    MFlashPE = -1e6;
-    MFlashFast = -1e6;
-    MFlashNHits = -1;
-    MFlashPlane = -1;
-    MFlashMaxPE = -1e6;
-    MFlashPur = -1e6;
-    MFlashSTD = -1e6;
-    MFlashTime = -1e6;
-    MFlashR = -1e6;
-    MFlashRecoX = -1e6;
-    MFlashRecoY = -1e6;
-    MFlashRecoZ = -1e6;
-    MFlashWaveform = {};
-    MFlashCorrect = false;
-    MFlashNegativeLL = -1e6;
     SignalParticleE = -1e6;
     SignalParticleP = -1e6;
     SignalParticleK = -1e6;
