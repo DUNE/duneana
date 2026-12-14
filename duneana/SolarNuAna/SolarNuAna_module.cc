@@ -51,10 +51,13 @@
 #include "canvas/Persistency/Common/FindManyP.h"
 #include "messagefacility/MessageLogger/MessageLogger.h"
 #include "fhiclcpp/ParameterSet.h"
+#include "canvas/Persistency/Provenance/ProcessHistory.h"
+#include "fhiclcpp/ParameterSetRegistry.h"
 
 #include "duneopdet/LowEPDSUtils/AdjOpHitsUtils.h"
 #include "dunecore/ProducerUtils/ProducerUtils.h"
 #include "dunereco/LowEUtils/LowEUtils.h"
+#include "dunereco/LowEUtils/LikelihoodComputer.h"
 
 using namespace lowe;
 using namespace producer;
@@ -73,10 +76,12 @@ namespace solar
       void analyze(art::Event const &evt) override;
       void reconfigure(fhicl::ParameterSet const &p);
       void beginJob() override;
+      void beginRun(art::Run const &run) override;
       void endJob() override;
     private:
       // --- Some of our own functions.
       void ResetVariables();
+      double GetSimulationParameter(art::Run const &run, std::string const &key) const; // Simulation parameter from the input file configuration
 
       // --- Our fcl parameter labels for the modules that made the data products
       std::string fHitLabel, fTrackLabel, fOpWaveformLabel, fOpHitLabel, fOpFlashLabel, fGEANTLabel;
@@ -114,7 +119,10 @@ namespace solar
       std::vector<float> MAdjClNHits, MAdjClInd0NHits, MAdjClInd1NHits, MAdjClRecoY, MAdjClRecoZ, MAdjClR, MAdjClPur, MAdjClGenPur, MAdjClMainE, MAdjClMainP, MAdjClMainK;
       std::vector<float> MAdjClMainX, MAdjClMainY, MAdjClMainZ, MAdjClEndX, MAdjClEndY, MAdjClEndZ, MSignalFrac, MGenFrac;
       std::vector<int>  MAdjFlashPlane, MAdjFlashNHits;
-      std::vector<float> MAdjFlashTime, MAdjFlashResidual, MAdjFlashPE, MAdjFlashMaxPE, MAdjFlashRecoX, MAdjFlashRecoY, MAdjFlashRecoZ, MAdjFlashR, MAdjFlashPur, MAdjFlashSTD, MAdjFlashFast;
+      std::vector<float> MAdjFlashTime, MAdjFlashPE, MAdjFlashMaxPE, MAdjFlashRecoX, MAdjFlashRecoY, MAdjFlashRecoZ, MAdjFlashR, MAdjFlashPur, MAdjFlashSTD, MAdjFlashFast, MAdjFlashNegativeLL;
+      std::vector<bool> MAdjFlashPreselection;
+      std::vector<float> MAdjFlashPEperOpDet;
+      std::vector<float> tempPEperOpDet;
       std::vector<float> SignalEList, SignalPList, SignalKList, SignalTimeList, SignalEndXList, SignalEndYList, SignalEndZList, SignalMaxEDepList, SignalMaxEDepXList, SignalMaxEDepYList, SignalMaxEDepZList;
       std::vector<double> MMainVertex, MEndVertex, MMainParentVertex;
       std::vector<double> MTrackStart, MTrackEnd;
@@ -123,12 +131,14 @@ namespace solar
       // --- OpFlash Variables
       std::vector<int> OpFlashID, OpFlashNHits, OpFlashPlane;
       std::vector<float> OpHitAmplitude, OpFlashPur, OpFlashPE, OpFlashMaxPE, OpFlashX, OpFlashY, OpFlashZ, OpFlashTime, OpFlashDeltaT, OpFlashSTD, OpFlashFast, OpFlashWaveformTime;
+      std::vector<std::vector<double>> OpFlashPEperOpDet;
       std::vector<bool> OpFlashWaveformValid;
       std::vector<std::vector<int>> OpFlashWaveform;
 
       // --- MatchedFlash Variables
       int MFlashNHits, MFlashPlane;
-      float MOpHitAmplitude, MFlashR, MFlashPE, MFlashMaxPE, MFlashPur, MFlashFast, MFlashTime, MFlashSTD, MFlashRecoX, MFlashRecoY, MFlashRecoZ, MFlashResidual, MFlashWaveformTime;
+      float MOpHitAmplitude, MFlashR, MFlashPE, MFlashMaxPE, MFlashPur, MFlashFast, MFlashTime, MFlashSTD, MFlashRecoX, MFlashRecoY, MFlashRecoZ, MFlashWaveformTime, MFlashNegativeLL;
+      std::vector<float> MFlashPEperOpDet;
       std::vector<int> MFlashWaveform;
       bool MFlashCorrect, MFlashWaveformValid;
 
@@ -144,6 +154,12 @@ namespace solar
       TH2F *hYTruth;
       TH2F *hZTruth;
 
+      // --- Likelihood computer for flash matching
+      LikelihoodComputer fLikelihoodComputer;
+      bool fLikelihoodComputerSet = false; // True once fLikelihoodComputer has been built (in beginRun)
+      std::string fLikelihoodInputDir;
+      double fTrendTrheshold;
+     
       // --- Declare our services
       geo::WireReadoutGeom const &wireReadout = art::ServiceHandle<geo::WireReadout>()->Get();
       art::ServiceHandle<geo::Geometry> geom;
@@ -238,6 +254,11 @@ namespace solar
     fSaveOpFlashInfo = p.get<bool>("SaveOpFlashInfo");
     fSaveAdjOpFlashInfo = p.get<bool>("SaveAdjOpFlashInfo");
     fSaveTrackInfo = p.get<bool>("SaveTrackInfo");
+
+    if (fFlashMatchBy == "maximumlikelihood" || fFlashMatchBy == "cheat") {
+      fLikelihoodInputDir = p.get<std::string>("LikelihoodInputDir"); // Required only by the likelihood flash matching
+    }
+    fTrendTrheshold = p.get<double>("TrendThreshold");
     // Generate the list of labels to be used in the analysis
     fLabels.push_back(fSignalLabel);
     for (auto const &label : fBackgroundLabels)
@@ -525,13 +546,16 @@ namespace solar
       fSolarNuAnaTree->Branch("AdjOpFlashRecoX", &MAdjFlashRecoX);       // Adj. flash reco X [cm]
       fSolarNuAnaTree->Branch("AdjOpFlashRecoY", &MAdjFlashRecoY);       // Adj. flash reco Y [cm]
       fSolarNuAnaTree->Branch("AdjOpFlashRecoZ", &MAdjFlashRecoZ);       // Adj. flash reco Z [cm]
-      fSolarNuAnaTree->Branch("AdjOpFlashResidual", &MAdjFlashResidual); // Adj. flash residual wrt. cluster
+      fSolarNuAnaTree->Branch("AdjOpFlashPEperOpDet", &MAdjFlashPEperOpDet);     // Adj. flash #PE per OpDet
+      fSolarNuAnaTree->Branch("AdjOpFlashPreselection", &MAdjFlashPreselection); // Adj. flash preselection (bool)
+      fSolarNuAnaTree->Branch("AdjOpFlashNegativeLL", &MAdjFlashNegativeLL);     // Adj. flash negative Log-Likelihood
     }
 
     // Matched Flash info.
     fSolarNuAnaTree->Branch("MatchedOpHitAmplitude", &MOpHitAmplitude, "MatchedOpHitAmplitude/F");  // Matched OpHit amplitude [ADC] for raw [PE] for deconvolved wvfs
     fSolarNuAnaTree->Branch("MatchedOpFlashR", &MFlashR, "MatchedOpFlashR/F");                      // Matched flash reco distance [cm]
     fSolarNuAnaTree->Branch("MatchedOpFlashPE", &MFlashPE, "MatchedOpFlashPE/F");                   // Matched flash tot #PE [PE]
+    fSolarNuAnaTree->Branch("MatchedOpFlashPEperOpDet", &MFlashPEperOpDet);                         // Matched flash #PE per OpDet
     fSolarNuAnaTree->Branch("MatchedOpFlashPur", &MFlashPur, "MatchedOpFlashPur/F");                // Matched flash purity
     fSolarNuAnaTree->Branch("MatchedOpFlashSTD", &MFlashSTD, "MatchedOpFlashSTD/F");                // Matched flash STD
     fSolarNuAnaTree->Branch("MatchedOpFlashFast", &MFlashFast, "MatchedOpFlashFast/F");             // Matched flash Fast Component
@@ -542,11 +566,11 @@ namespace solar
     fSolarNuAnaTree->Branch("MatchedOpFlashRecoX", &MFlashRecoX, "MatchedOpFlashRecoX/F");          // Matched flash reco X [cm]
     fSolarNuAnaTree->Branch("MatchedOpFlashRecoY", &MFlashRecoY, "MatchedOpFlashRecoY/F");          // Matched flash reco Y [cm]
     fSolarNuAnaTree->Branch("MatchedOpFlashRecoZ", &MFlashRecoZ, "MatchedOpFlashRecoZ/F");          // Matched flash reco Z [cm]
-    // fSolarNuAnaTree->Branch("MatchedOpFlashResidual", &MFlashResidual, "MatchedOpFlashResidual/F"); // Matched flash residual wrt. cluster
     fSolarNuAnaTree->Branch("MatchedOpFlashWaveform", &MFlashWaveform);                             // Matched flash waveform
     fSolarNuAnaTree->Branch("MatchedOpFlashWaveformTime", &MFlashWaveformTime);                     // Matched flash waveform time [us]
     fSolarNuAnaTree->Branch("MatchedOpFlashWaveformValid", &MFlashWaveformValid);                   // Matched flash waveform valid
     fSolarNuAnaTree->Branch("MatchedOpFlashCorrectly", &MFlashCorrect);                             // Matched flash correctnes (bool)
+    fSolarNuAnaTree->Branch("MatchedOpFlashNegativeLL", &MFlashNegativeLL, "MatchedOpFlashNegativeLL/F"); // Matched flash negative Log-Likelihood
 
     fConfigTree->AddFriend(fSolarNuAnaTree);
     fMCTruthTree->AddFriend(fSolarNuAnaTree);
@@ -558,6 +582,47 @@ namespace solar
     hYTruth = tfs->make<TH2F>("hYTruth", "Missmatch in Y distance; Distance [cm]; True Y position [cm]", 100, -600, 600, 100, -600, 600);
     hZTruth = tfs->make<TH2F>("hZTruth", "Missmatch in Z distance; Distance [cm]; True Z position [cm]", 100, -600, 600, 100, 0, 2100);
   } // BeginJob
+
+  //......................................................
+  double SolarNuAna::GetSimulationParameter(art::Run const &run, std::string const &key) const
+  {
+    // Look for the value in the latest process that has it in its configuration
+    auto const &history = run.processHistory();
+    for (auto it = history.rbegin(); it != history.rend(); ++it) {
+      fhicl::ParameterSet pset;
+      if (!fhicl::ParameterSetRegistry::get(it->parameterSetID(), pset)) continue;
+      double value = 0.;
+      if (pset.get_if_present<double>(key, value)) {
+        mf::LogInfo("SolarNuAna") << "Using " << key << " = " << value << " from process " << it->processName();
+        return value;
+      }
+    }
+    throw cet::exception("SolarNuAna") << key << " not found in the configuration history of the input file.\n";
+  }
+
+  //......................................................
+  void SolarNuAna::beginRun(art::Run const &run)
+  {
+    // The likelihood computer needs the PDE stored in the input file, so it is built here (once).
+    if ((fFlashMatchBy != "maximumlikelihood" && fFlashMatchBy != "cheat") || fLikelihoodComputerSet) return;
+
+    std::string geoName = geom->DetectorName();
+    std::string geom_identifier;
+    if (geoName.find("dune10kt") != std::string::npos) {
+      geom_identifier = "dune10kt";
+    }
+    else if(geoName.find("dunevd10kt") != std::string::npos) {
+      geom_identifier = "dunevd10kt";
+    }
+    else {
+      throw cet::exception("SolarNuAna") << "Geometry " << geoName << " not supported. Only dune10kt and dunevd10kt are supported.\n";
+    }
+    const double scintYield = GetSimulationParameter(run, "services.LArPropertiesService.ElectronScintYield"); // [photons/MeV]
+    const double pde = GetSimulationParameter(run, "services.OpDetResponseInterface.QuantumEfficiency");
+    const double driftVelocity = art::ServiceHandle<detinfo::DetectorPropertiesService const>()->DataForJob().DriftVelocity(); // [cm/us]
+    lowe->SetLikelihoodComputer(scintYield, pde, geom_identifier, fLikelihoodComputer, fLikelihoodInputDir, fTrendTrheshold, driftVelocity);
+    fLikelihoodComputerSet = true;
+  } // BeginRun
 
   //......................................................
   void SolarNuAna::analyze(art::Event const &evt)
@@ -935,6 +1000,7 @@ namespace solar
         }
         // Grab assns with OpHits to get match to neutrino purity
         OpHitNum = int(OpHitList.size());
+        if (tempPEperOpDet.size() == 0) tempPEperOpDet.resize(geom->NOpDets(), 0);
         if (fGenerateAdjOpFlash) {
           fOpFlashLabel = "solarflash";
           std::vector<AdjOpHitsUtils::FlashInfo> FlashVec;
@@ -958,6 +1024,7 @@ namespace solar
             OpFlashTime.push_back(ThisOpFlashTime);
             OpFlashDeltaT.push_back(TheFlash.TimeWidth); // Convert to microseconds
             OpFlashPE.push_back(TheFlash.PE);
+            OpFlashPEperOpDet.push_back(TheFlash.PEperOpDet);
             OpFlashMaxPE.push_back(TheFlash.MainOpHitPE);
             OpFlashFast.push_back(TheFlash.FastToTotal);
             OpFlashID.push_back(i);
@@ -1060,6 +1127,7 @@ namespace solar
 
             int NMatchedHits = MatchedHits.size();
             double FlashStdDev = 0.0, TotalFlashPE = 0, MaxOpHitPE = 0, MainOpHitAmplitude = 0;
+            std::vector<double> FlashPEperOpDet(geom->NOpDets(), 0.);
             std::vector<float> varXY, varYZ, varXZ;
             varXY = varYZ = varXZ = {};
 
@@ -1081,6 +1149,7 @@ namespace solar
 
               auto OpHitXYZ = wireReadout.OpDetGeoFromOpChannel(OpHit.OpChannel()).GetCenter();
               TotalFlashPE += OpHit.PE();
+              FlashPEperOpDet[wireReadout.OpDetFromOpChannel(OpHit.OpChannel())] += OpHit.PE();
 
               varXY.push_back(sqrt(pow(TheFlash.XCenter() - OpHitXYZ.X(), 2) +  pow(TheFlash.YCenter() - OpHitXYZ.Y(), 2)) * OpHit.PE());
               varYZ.push_back(sqrt(pow(TheFlash.YCenter() - OpHitXYZ.Y(), 2) +  pow(TheFlash.ZCenter() - OpHitXYZ.Z(), 2)) * OpHit.PE());
@@ -1144,6 +1213,7 @@ namespace solar
             OpFlashY.push_back(TheFlash.YCenter());
             OpFlashZ.push_back(TheFlash.ZCenter());
             OpFlashPE.push_back(TheFlash.TotalPE());
+            OpFlashPEperOpDet.push_back(FlashPEperOpDet);
             OpFlashNHits.push_back(MatchedHits.size());
             OpFlashFast.push_back(TheFlash.FastToTotal());
             OpFlashWaveform.push_back(MainWaveform);
@@ -1551,6 +1621,7 @@ namespace solar
           }
           MOpHitAmplitude = -1e6;
           MFlashPE = -1e6;
+          MFlashPEperOpDet = {};
           MFlashFast = -1e6;
           MFlashNHits = -1;
           MFlashPlane = -1;
@@ -1562,11 +1633,11 @@ namespace solar
           MFlashRecoX = -1e6;
           MFlashRecoY = -1e6;
           MFlashRecoZ = -1e6;
-          MFlashResidual = -1e6;
           MFlashWaveform = {};
           MFlashWaveformTime = -1e6;
           MFlashWaveformValid = false;
           MFlashCorrect = false;
+          MFlashNegativeLL = -1e6;
           bool TrackMatch = false;
           bool AdjClusterMatch = false;
           std::string sFlashReco = "";
@@ -1574,9 +1645,9 @@ namespace solar
           std::string sClusterReco = "";
           std::string sResultColor = "white";
           std::string sAdjClusters = "";
-          float OpFlashResidual = 0;
           float MatchedOpFlashPE = -1e6;
-          // float MatchedOpFlashResidual = 1e6;
+          std::vector<float> MatchedOpFlashPEperOpDet = {};
+          float OpFlashNegativeLL = -1e6;
           float MatchedOpFlashX = -1e6;
 
           if (MVecNHits[2][i] > fClusterPreselectionNHits)
@@ -1623,7 +1694,9 @@ namespace solar
             MAdjFlashRecoX = {};
             MAdjFlashRecoY = {};
             MAdjFlashRecoZ = {};
-            MAdjFlashResidual = {};
+            MAdjFlashPEperOpDet = {};
+            MAdjFlashPreselection = {};
+            MAdjFlashNegativeLL = {};
             MTrackStart = {-1e6, -1e6, -1e6};
             MTrackEnd = {-1e6, -1e6, -1e6};
 
@@ -1817,12 +1890,13 @@ namespace solar
               MAdjFlashRecoZ.push_back(OpFlashZ[j]);
               MAdjFlashSTD.push_back(OpFlashSTD[j]);
               MAdjFlashPur.push_back(OpFlashPur[j]);
-
-              // Compute the residual between the predicted cluster signal and the flash
-              adjophits->FlashMatchResidual( OpFlashResidual, OpHitVec[j], MAdjFlashX, double(MVecRecoY[2][i]), double(MVecRecoZ[2][i]) );
+              MAdjFlashPreselection.push_back(false);
+              MAdjFlashNegativeLL.push_back(-1e6);
+              std::transform(OpFlashPEperOpDet[j].begin(), OpFlashPEperOpDet[j].end(), tempPEperOpDet.begin(), [](double val) { return static_cast<float>(val); });
+              MAdjFlashPEperOpDet.insert(MAdjFlashPEperOpDet.end(), tempPEperOpDet.begin(), tempPEperOpDet.end());
 
               // Print the flash information for debugging
-              sFlashMatching += "Matching flash " + ProducerUtils::str(j) + " with time " + ProducerUtils::str(OpFlashTime[j]) + " and PE " + ProducerUtils::str(OpFlashPE[j]) + " in plane " + ProducerUtils::str(OpFlashPlane[j]) + " at distance " + ProducerUtils::str(OpFlashR) + " with residual " + ProducerUtils::str(OpFlashResidual) + "\n";
+              sFlashMatching += "Matching flash " + ProducerUtils::str(j) + " with time " + ProducerUtils::str(OpFlashTime[j]) + " and PE " + ProducerUtils::str(OpFlashPE[j]) + " in plane " + ProducerUtils::str(OpFlashPlane[j]) + " at distance " + ProducerUtils::str(OpFlashR) + "\n";
 
               // Make a cut on the flash MaxPE/PE ratio and the number of hits (membrane flashes, plane > 0, have their own hit cut)
               int MinNHitCut = OpFlashPlane[j] > 0 ? fAdjOpFlashMinNHitCutMembrane : fAdjOpFlashMinNHitCut;
@@ -1831,8 +1905,21 @@ namespace solar
               }
 
               if ( lowe->SelectPDSFlashPE(TPCIDdriftTime[MVecTPC[2][i]], MVecTime[2][i] - OpFlashTime[j], MVecCharge[2][i], OpFlashPE[j]) ) {
-                // If the residual is smaller than the minimum residual, update the minimum residual and the matched flash.
-                if ( lowe->SelectPDSFlash(IsFirstFlash, TPCIDdriftTime[MVecTPC[2][i]], MVecTime[2][i], MVecCharge[2][i], MFlashTime, MFlashPE, OpFlashTime[j], OpFlashPE[j]) ) {
+                MAdjFlashPreselection.back() = true;
+                if (fFlashMatchBy == "maximumlikelihood" || fFlashMatchBy == "cheat") {
+                  std::cout << "\n\nComputing LogLikelihood ---" << std::endl;
+                  OpFlashNegativeLL = lowe->GetLikelihoodFlashMatch(MVecTime[2][i], MVecCharge[2][i], MVecRecoY[2][i], MVecRecoZ[2][i], OpFlashTime[j], OpFlashPEperOpDet[j], fLikelihoodComputer);
+                  if (std::isinf(OpFlashNegativeLL) || std::isnan(OpFlashNegativeLL)) OpFlashNegativeLL = +2e9;
+                  MAdjFlashNegativeLL.back() = OpFlashNegativeLL;
+                }
+                bool update_matched_flash = false;
+                if (fFlashMatchBy == "cheat" && OpFlashPur[j] > 0. && OpFlashPE[j] > MFlashPE && OpFlashPlane[j] == 0) {
+                  update_matched_flash = true;
+                }
+                else if (fFlashMatchBy != "cheat") {
+                  update_matched_flash =  lowe->SelectPDSFlash(IsFirstFlash, TPCIDdriftTime[MVecTPC[2][i]], MVecTime[2][i], MVecCharge[2][i], MFlashTime, MFlashPE, OpFlashTime[j], OpFlashPE[j], MFlashNegativeLL, OpFlashNegativeLL);
+                }
+                if (update_matched_flash) {
                   IsFirstFlash = false;
                   float a, b, c;
                   lowe->GetLightMapParameters("med", MVecCharge[2][i], a, b, c);
@@ -1840,6 +1927,7 @@ namespace solar
                   MOpHitAmplitude = OpHitAmplitude[j];
                   MFlashR = OpFlashR;
                   MFlashPE = OpFlashPE[j];
+                  MFlashPEperOpDet = tempPEperOpDet;
                   MFlashFast = OpFlashFast[j];
                   MFlashNHits = OpFlashNHits[j];
                   MFlashPlane = OpFlashPlane[j];
@@ -1853,7 +1941,7 @@ namespace solar
                   MFlashWaveform = OpFlashWaveform[j];
                   MFlashWaveformValid = OpFlashWaveformValid[j];
                   MFlashWaveformTime = OpFlashWaveformTime[j];
-                  MFlashResidual = OpFlashResidual;
+                  MFlashNegativeLL = OpFlashNegativeLL;
                   // Create an output string with the flash information.
                   sFlashReco = "*** Matched flash: " + ProducerUtils::str(j) + " from " + ProducerUtils::str(int(OpFlashPE.size())) + "\n" +
                     " - Purity " + ProducerUtils::str(100*OpFlashPur[j]) + " %" +
@@ -1863,15 +1951,13 @@ namespace solar
                     " TotalPE " + ProducerUtils::str(OpFlashPE[j]) + " vs expected " + ProducerUtils::str(RefPE) + " (PE)\n" +
                     " - Time " + ProducerUtils::str(OpFlashTime[j]) + " (us)" +
                     " Fast " + ProducerUtils::str(100*OpFlashFast[j]) + " %" +
-                    " Residual " + ProducerUtils::str(OpFlashResidual) + "\n" +
                     " - Reco Time,Y,Z ( " + ProducerUtils::str(MFlashTime) + ", " + ProducerUtils::str(OpFlashY[j]) + ", " + ProducerUtils::str(OpFlashZ[j]) + " )" + "\n" +
                     " - Found valid waveform: " + ProducerUtils::str(MFlashWaveformValid) + "\n"; 
                   MatchedOpFlashX = MAdjFlashX;
-                  // MatchedOpFlashResidual = OpFlashResidual;
                   MatchedOpFlashPE = MFlashPE;
+                  MatchedOpFlashPEperOpDet = MFlashPEperOpDet;
                 }
               }
-              MAdjFlashResidual.push_back(OpFlashResidual);
             }
 
             producer->PrintInColor(sFlashMatching, ProducerUtils::GetColor(sResultColor), "Debug");
@@ -2033,6 +2119,7 @@ namespace solar
     OpFlashPur.clear();
     OpFlashID.clear();
     OpFlashPE.clear();
+    OpFlashPEperOpDet.clear();
     OpFlashSTD.clear();
     OpFlashWaveform.clear();
     OpFlashWaveformTime.clear();
