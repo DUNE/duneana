@@ -159,6 +159,7 @@ namespace solar
       bool fLikelihoodComputerSet = false; // True once fLikelihoodComputer has been built (in beginRun)
       std::string fLikelihoodInputDir;
       double fTrendTrheshold;
+      double fChargeToEnergy; // Charge-to-energy factor [MeV/(ADC*tick)] of the likelihood energy estimate
      
       // --- Declare our services
       geo::WireReadoutGeom const &wireReadout = art::ServiceHandle<geo::WireReadout>()->Get();
@@ -259,6 +260,7 @@ namespace solar
       fLikelihoodInputDir = p.get<std::string>("LikelihoodInputDir"); // Required only by the likelihood flash matching
     }
     fTrendTrheshold = p.get<double>("TrendThreshold");
+    fChargeToEnergy = p.get<double>("ChargeToEnergy");
     // Generate the list of labels to be used in the analysis
     fLabels.push_back(fSignalLabel);
     for (auto const &label : fBackgroundLabels)
@@ -620,7 +622,8 @@ namespace solar
     const double scintYield = GetSimulationParameter(run, "services.LArPropertiesService.ElectronScintYield"); // [photons/MeV]
     const double pde = GetSimulationParameter(run, "services.OpDetResponseInterface.QuantumEfficiency");
     const double driftVelocity = art::ServiceHandle<detinfo::DetectorPropertiesService const>()->DataForJob().DriftVelocity(); // [cm/us]
-    lowe->SetLikelihoodComputer(scintYield, pde, geom_identifier, fLikelihoodComputer, fLikelihoodInputDir, fTrendTrheshold, driftVelocity);
+    const double electronLifetime = art::ServiceHandle<detinfo::DetectorPropertiesService const>()->DataForJob().ElectronLifetime(); // [us]
+    lowe->SetLikelihoodComputer(scintYield, pde, geom_identifier, fLikelihoodComputer, fLikelihoodInputDir, fTrendTrheshold, driftVelocity, electronLifetime, fChargeToEnergy);
     fLikelihoodComputerSet = true;
   } // BeginRun
 
