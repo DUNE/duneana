@@ -51,8 +51,6 @@
 #include "canvas/Persistency/Common/FindManyP.h"
 #include "messagefacility/MessageLogger/MessageLogger.h"
 #include "fhiclcpp/ParameterSet.h"
-#include "canvas/Persistency/Provenance/ProcessHistory.h"
-#include "fhiclcpp/ParameterSetRegistry.h"
 
 #include "duneopdet/LowEPDSUtils/AdjOpHitsUtils.h"
 #include "dunecore/ProducerUtils/ProducerUtils.h"
@@ -81,7 +79,6 @@ namespace solar
     private:
       // --- Some of our own functions.
       void ResetVariables();
-      double GetSimulationParameter(art::Run const &run, std::string const &key) const; // Simulation parameter from the input file configuration
 
       // --- Our fcl parameter labels for the modules that made the data products
       std::string fHitLabel, fTrackLabel, fOpWaveformLabel, fOpHitLabel, fOpFlashLabel, fGEANTLabel;
@@ -158,8 +155,6 @@ namespace solar
       LikelihoodComputer fLikelihoodComputer;
       bool fLikelihoodComputerSet = false; // True once fLikelihoodComputer has been built (in beginRun)
       std::string fLikelihoodInputDir;
-      double fTrendTrheshold;
-      double fChargeToEnergy; // Charge-to-energy factor [MeV/(ADC*tick)] of the likelihood energy estimate
      
       // --- Declare our services
       geo::WireReadoutGeom const &wireReadout = art::ServiceHandle<geo::WireReadout>()->Get();
@@ -259,8 +254,6 @@ namespace solar
     if (fFlashMatchBy == "maximumlikelihood" || fFlashMatchBy == "cheat") {
       fLikelihoodInputDir = p.get<std::string>("LikelihoodInputDir"); // Required only by the likelihood flash matching
     }
-    fTrendTrheshold = p.get<double>("TrendThreshold");
-    fChargeToEnergy = p.get<double>("ChargeToEnergy");
     // Generate the list of labels to be used in the analysis
     fLabels.push_back(fSignalLabel);
     for (auto const &label : fBackgroundLabels)
@@ -586,44 +579,12 @@ namespace solar
   } // BeginJob
 
   //......................................................
-  double SolarNuAna::GetSimulationParameter(art::Run const &run, std::string const &key) const
-  {
-    // Look for the value in the latest process that has it in its configuration
-    auto const &history = run.processHistory();
-    for (auto it = history.rbegin(); it != history.rend(); ++it) {
-      fhicl::ParameterSet pset;
-      if (!fhicl::ParameterSetRegistry::get(it->parameterSetID(), pset)) continue;
-      double value = 0.;
-      if (pset.get_if_present<double>(key, value)) {
-        mf::LogInfo("SolarNuAna") << "Using " << key << " = " << value << " from process " << it->processName();
-        return value;
-      }
-    }
-    throw cet::exception("SolarNuAna") << key << " not found in the configuration history of the input file.\n";
-  }
-
-  //......................................................
   void SolarNuAna::beginRun(art::Run const &run)
   {
     // The likelihood computer needs the PDE stored in the input file, so it is built here (once).
     if ((fFlashMatchBy != "maximumlikelihood" && fFlashMatchBy != "cheat") || fLikelihoodComputerSet) return;
 
-    std::string geoName = geom->DetectorName();
-    std::string geom_identifier;
-    if (geoName.find("dune10kt") != std::string::npos) {
-      geom_identifier = "dune10kt";
-    }
-    else if(geoName.find("dunevd10kt") != std::string::npos) {
-      geom_identifier = "dunevd10kt";
-    }
-    else {
-      throw cet::exception("SolarNuAna") << "Geometry " << geoName << " not supported. Only dune10kt and dunevd10kt are supported.\n";
-    }
-    const double scintYield = GetSimulationParameter(run, "services.LArPropertiesService.ElectronScintYield"); // [photons/MeV]
-    const double pde = GetSimulationParameter(run, "services.OpDetResponseInterface.QuantumEfficiency");
-    const double driftVelocity = art::ServiceHandle<detinfo::DetectorPropertiesService const>()->DataForJob().DriftVelocity(); // [cm/us]
-    const double electronLifetime = art::ServiceHandle<detinfo::DetectorPropertiesService const>()->DataForJob().ElectronLifetime(); // [us]
-    lowe->SetLikelihoodComputer(scintYield, pde, geom_identifier, fLikelihoodComputer, fLikelihoodInputDir, fTrendTrheshold, driftVelocity, electronLifetime, fChargeToEnergy);
+    lowe->SetLikelihoodComputer(run, moduleDescription().processName(), fLikelihoodInputDir, fLikelihoodComputer);
     fLikelihoodComputerSet = true;
   } // BeginRun
 
@@ -1360,7 +1321,7 @@ namespace solar
           // --- Loop over the clusters
           for (int i = 0; i < int(Clusters.size()); i++)
           {
-            int MainTrID;
+            int MainTrID = 0;
             int MainGenerator = 0;
             float Pur = 0;
             std::vector<float> thisdzdy = {};
@@ -1649,7 +1610,6 @@ namespace solar
           std::string sResultColor = "white";
           std::string sAdjClusters = "";
           float MatchedOpFlashPE = -1e6;
-          std::vector<float> MatchedOpFlashPEperOpDet = {};
           float OpFlashNegativeLL = -1e6;
           float MatchedOpFlashX = -1e6;
 
@@ -1910,7 +1870,7 @@ namespace solar
               if ( lowe->SelectPDSFlashPE(TPCIDdriftTime[MVecTPC[2][i]], MVecTime[2][i] - OpFlashTime[j], MVecCharge[2][i], OpFlashPE[j]) ) {
                 MAdjFlashPreselection.back() = true;
                 if (fFlashMatchBy == "maximumlikelihood" || fFlashMatchBy == "cheat") {
-                  std::cout << "\n\nComputing LogLikelihood ---" << std::endl;
+                  mf::LogDebug("SolarNuAna") << "Computing LogLikelihood";
                   OpFlashNegativeLL = lowe->GetLikelihoodFlashMatch(MVecTime[2][i], MVecCharge[2][i], MVecRecoY[2][i], MVecRecoZ[2][i], OpFlashTime[j], OpFlashPEperOpDet[j], fLikelihoodComputer);
                   if (std::isinf(OpFlashNegativeLL) || std::isnan(OpFlashNegativeLL)) OpFlashNegativeLL = +2e9;
                   MAdjFlashNegativeLL.back() = OpFlashNegativeLL;
@@ -1958,7 +1918,6 @@ namespace solar
                     " - Found valid waveform: " + ProducerUtils::str(MFlashWaveformValid) + "\n"; 
                   MatchedOpFlashX = MAdjFlashX;
                   MatchedOpFlashPE = MFlashPE;
-                  MatchedOpFlashPEperOpDet = MFlashPEperOpDet;
                 }
               }
             }
