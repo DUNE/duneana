@@ -89,7 +89,7 @@ BEGIN_PROLOG
 
     # ====================================================================================#
     # Directory where maximum-likelihood flashmatch inputs are stored
-    LikelihoodInputDir: ""  # Required when FlashMatchBy is "maximumlikelihood" or "cheat": directory with the MLL_Parametrizer_ and dunevis_ files
+    LikelihoodInputDir: "/cvmfs/dune.osgstorage.org/pnfs/fnal.gov/usr/dune/persistent/stash/LowEFlashMatch/v1/" # Used when FlashMatchBy is "maximumlikelihood" or "cheat": directory with the MLL_Parametrizer_ and dunevis_ files
     # ====================================================================================#
     
     SaveSignalDaughters:        false        # Save the daughters of the signal particles.
