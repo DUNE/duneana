@@ -86,6 +86,11 @@ BEGIN_PROLOG
     AdjOpFlashPELightMap:    @local::light_map_data_dune10kt_1x2x6_AdjOpFlashPELightMap
     FlashMatchBy:                "light_map" # Match flashes by light-map residual. Alternative is "maximum" (largest flash PE).
     FlashMatchByPELightMapExponent: 2        # Exponent for PE light map matching.
+
+    # ====================================================================================#
+    # Directory where maximum-likelihood flashmatch inputs are stored
+    LikelihoodInputDir: "/cvmfs/dune.osgstorage.org/pnfs/fnal.gov/usr/dune/persistent/stash/LowEFlashMatch/v1/" # Used when FlashMatchBy is "maximumlikelihood" or "cheat": directory with the MLL_Parametrizer_ and dunevis_ files
+    # ====================================================================================#
     
     SaveSignalDaughters:        false        # Save the daughters of the signal particles.
     SaveSignalEDep:             false        # Save the energy deposition of the marley energy deposition in the LAr.
